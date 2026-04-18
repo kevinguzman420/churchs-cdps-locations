@@ -1,65 +1,112 @@
-import Image from "next/image";
+"use client";
+
+import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
+import { Group, CreateGroupInput } from "@/types";
+import { supabase } from "@/lib/supabase";
+import type { User } from "@supabase/supabase-js";
+import AuthModal from "@/components/AuthModal";
+import { LogOut } from "lucide-react";
+
+const MapView = dynamic(() => import("@/components/MapView"), { ssr: false });
 
 export default function Home() {
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authOpen, setAuthOpen] = useState(false);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setUser(session?.user ?? null);
+      setAuthLoading(false);
+    });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null);
+      if (session) setAuthOpen(false);
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    fetch("/api/groups")
+      .then((r) => r.json())
+      .then(setGroups)
+      .catch(console.error);
+  }, []);
+
+  const handleGroupAdded = (g: Group) => setGroups((prev) => [g, ...prev]);
+
+  const handleSave = async (input: CreateGroupInput) => {
+    if (!user) return;
+    const { data, error } = await supabase
+      .from("groups")
+      .insert([input])
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    if (data) handleGroupAdded(data as Group);
+  };
+
+  const handleGroupDeleted = async (id: string) => {
+    await supabase.from("groups").delete().eq("id", id);
+    setGroups((prev) => prev.filter((g) => g.id !== id));
+  };
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+    <main className="flex flex-col h-screen">
+      <header className="flex items-center gap-3 px-5 py-3 bg-white border-b shadow-sm z-10">
+        <span className="text-2xl">⛪</span>
+        <div>
+          <h1 className="text-base font-bold text-gray-800 leading-tight">Casas de Paz</h1>
+          <p className="text-xs text-gray-400">
+            {user ? "Toca el mapa para agregar un grupo" : "Inicia sesión para agregar grupos"}
           </p>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+
+        <div className="ml-auto flex items-center gap-2">
+          <span className="text-xs bg-blue-50 text-blue-600 px-2 py-1 rounded-full font-medium">
+            {groups.length} {groups.length === 1 ? "grupo" : "grupos"}
+          </span>
+
+          {!authLoading && (
+            user ? (
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-gray-500 max-w-[140px] truncate hidden sm:inline">
+                  {user.email}
+                </span>
+                <button
+                  onClick={() => supabase.auth.signOut()}
+                  title="Cerrar sesión"
+                  className="flex items-center gap-1 text-xs border border-gray-200 rounded-lg px-2 py-1.5 text-gray-600 hover:bg-gray-50 transition-colors"
+                >
+                  <LogOut size={14} />
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => setAuthOpen(true)}
+                className="text-xs bg-blue-600 text-white px-3 py-1.5 rounded-lg hover:bg-blue-700 transition-colors font-medium"
+              >
+                Entrar
+              </button>
+            )
+          )}
         </div>
-      </main>
-    </div>
+      </header>
+
+      <div className="flex-1 relative">
+        <MapView
+          groups={groups}
+          currentUserId={user?.id ?? null}
+          onSave={handleSave}
+          onGroupDeleted={handleGroupDeleted}
+        />
+      </div>
+
+      {authOpen && <AuthModal onClose={() => setAuthOpen(false)} />}
+    </main>
   );
 }
